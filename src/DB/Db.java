@@ -6,7 +6,7 @@ import java.sql.SQLException;
 
 public class Db {
   // Ajusta si quieres moverlo a un archivo de config
-  public static final String URL = "jdbc:mysql://localhost:3306/ChatTcp?useSSL=false&serverTimezone=UTC&characterEncoding=utf8";
+  public static final String URL = "jdbc:mysql://localhost:3306/ChatTcp?useSSL=false&serverTimezone=UTC&characterEncoding=utf8&allowPublicKeyRetrieval=true";
   public static final String USER = "root";
   public static final String PASS = "root";
 

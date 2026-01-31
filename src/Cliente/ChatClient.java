@@ -5,7 +5,6 @@ import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.net.Socket;
-import javax.swing.JTextPane;
 
 public class ChatClient {
   private Socket client;
@@ -14,25 +13,35 @@ public class ChatClient {
   private ChatThread thread;
   private String username;
   private long userId;
-  private JTextPane textPane;
+  private ClienteForm form;
 
-  public ChatClient(String host, int puerto, JTextPane textPane) {
-    this.textPane = textPane;
+  public ChatClient(String host, int puerto) {
     try {
       client = new Socket(host, puerto);
       streamOut = new DataOutputStream(client.getOutputStream());
       streamIn = new DataInputStream(new BufferedInputStream(client.getInputStream()));
 
-      thread = new ChatThread(streamIn, textPane, this);
-      thread.start();
+      thread = new ChatThread(streamIn, this);
+      // No iniciamos el thread hasta que se haya configurado el form
     } catch (Exception ex) {
-      textPane.setText(textPane.getText() + "\n\nFalla la conexión: " + ex.getMessage());
+      throw new RuntimeException("Error conectando al servidor: " + ex.getMessage(), ex);
     }
   }
 
   public void setForm(ClienteForm form) {
+    System.out.println("ChatClient.setForm llamado con form: " + (form != null ? "no null" : "null"));
+    this.form = form;
     if (thread != null) {
+      System.out.println("Configurando thread con form");
       thread.setForm(form);
+      
+      // Iniciar el thread solo si no está iniciado
+      if (!thread.isAlive()) {
+        System.out.println("Iniciando thread");
+        thread.start();
+      }
+    } else {
+      System.out.println("ERROR: thread es null en ChatClient.setForm");
     }
   }
 
@@ -48,13 +57,19 @@ public class ChatClient {
   public long getUserId() {
     return userId;
   }
+  
+  public ClienteForm getForm() {
+    return form;
+  }
 
   public void enviarMensaje(WireMessage msg) {
     try {
       String json = JsonCodec.toJson(msg);
       streamOut.writeUTF(json);
     } catch (Exception ex) {
-      textPane.setText(textPane.getText() + "\nError enviando: " + ex.getMessage());
+      if (form != null) {
+        form.onError("Error enviando mensaje: " + ex.getMessage());
+      }
     }
   }
 

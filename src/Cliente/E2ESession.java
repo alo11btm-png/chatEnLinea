@@ -35,12 +35,16 @@ public class E2ESession {
    * Deriva la clave compartida y responde con nuestra clave pública.
    */
   public String procesarKeyOffer(String remitente, String publicKeyBase64) throws Exception {
+    System.out.println("E2ESession.procesarKeyOffer de " + remitente);
     PublicKey remotePubKey = KeyEncoding.publicKeyFromBase64(publicKeyBase64);
     SecretKey sharedKey = localKeyPair.generateSharedKey(remotePubKey);
     sharedKeys.put(remitente, sharedKey);
+    System.out.println("Clave compartida generada para " + remitente);
     
     // Responder con nuestra clave pública
-    return getPublicKeyBase64();
+    String myPublicKey = getPublicKeyBase64();
+    System.out.println("Respondiendo con nuestra clave pública");
+    return myPublicKey;
   }
 
   /**
@@ -48,9 +52,11 @@ public class E2ESession {
    * Deriva la clave compartida.
    */
   public void procesarKeyAnswer(String destinatario, String publicKeyBase64) throws Exception {
+    System.out.println("E2ESession.procesarKeyAnswer de " + destinatario);
     PublicKey remotePubKey = KeyEncoding.publicKeyFromBase64(publicKeyBase64);
     SecretKey sharedKey = localKeyPair.generateSharedKey(remotePubKey);
     sharedKeys.put(destinatario, sharedKey);
+    System.out.println("Clave compartida generada para " + destinatario + " a partir de KEY_ANSWER");
   }
 
   /**
@@ -77,6 +83,8 @@ public class E2ESession {
   }
 
   public boolean tieneClaveCompartida(String usuario) {
-    return sharedKeys.containsKey(usuario);
+    boolean tiene = sharedKeys.containsKey(usuario);
+    System.out.println("E2ESession.tieneClaveCompartida(" + usuario + "): " + tiene);
+    return tiene;
   }
 }

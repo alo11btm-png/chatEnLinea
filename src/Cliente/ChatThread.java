@@ -3,20 +3,19 @@ package Cliente;
 import Protocolo.*;
 import java.io.DataInputStream;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
-import javax.swing.JTextPane;
+import java.util.List;
 import javax.swing.SwingUtilities;
 
 public class ChatThread extends Thread {
   private DataInputStream streamIn;
-  private JTextPane textPane;
   private ChatClient client;
   private ClienteForm form;
   private SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm:ss");
 
-  public ChatThread(DataInputStream is, JTextPane tp, ChatClient client) {
+  public ChatThread(DataInputStream is, ChatClient client) {
     streamIn = is;
-    textPane = tp;
     this.client = client;
   }
 
@@ -25,16 +24,13 @@ public class ChatThread extends Thread {
   }
 
   public void run() {
-    textPane.setText("Conectado al servidor...");
     while (true) {
       try {
         String str = streamIn.readUTF();
         WireMessage msg = JsonCodec.fromJson(str);
         procesarMensaje(msg);
       } catch (Exception ex) {
-        SwingUtilities.invokeLater(() -> {
-          textPane.setText(textPane.getText() + "\n\nDesconectado del servidor.");
-        });
+        // Cliente desconectado
         break;
       }
     }
@@ -52,47 +48,94 @@ public class ChatThread extends Thread {
           String username = (String) msg.payload.get("username");
           if (userIdStr != null && username != null) {
             client.setUsuario(username, Long.parseLong(userIdStr));
-            textPane.setText(textPane.getText() + "\n✓ Login exitoso como " + username);
             if (form != null) {
-              form.setLoggedIn(true);
+              System.out.println("Recibido LOGIN_OK para usuario: " + username);
+              form.onLoginSuccessCallback(username, Long.parseLong(userIdStr));
+            } else {
+              System.out.println("ERROR: form es null en ChatThread al recibir LOGIN_OK");
             }
+          } else {
+            System.out.println("ERROR: userId o username es null en mensaje LOGIN_OK");
           }
           break;
         case "REGISTER_OK":
-          textPane.setText(textPane.getText() + "\n✓ Registro exitoso");
+          if (form != null) {
+            form.onRegisterSuccess();
+          }
           break;
         case "ERROR":
           String error = (String) msg.payload.get("message");
-          textPane.setText(textPane.getText() + "\n✗ Error: " + error);
+          if (form != null) {
+            form.onError(error);
+          }
           break;
         case "KEY_OFFER":
           // Recibimos una oferta de clave, responder con nuestra clave
-          if (form != null && form.getE2ESession() != null) {
-            String remitente = msg.from;
-            String publicKey = (String) msg.payload.get("publicKey");
-            try {
-              String nuestraClave = form.getE2ESession().procesarKeyOffer(remitente, publicKey);
-              WireMessage keyAnswer = WireMessage.of("KEY_ANSWER");
-              keyAnswer.from = client.getUsername();
-              keyAnswer.to = remitente;
-              keyAnswer.payload.put("publicKey", nuestraClave);
-              client.enviarMensaje(keyAnswer);
-            } catch (Exception e) {
-              textPane.setText(textPane.getText() + "\n✗ Error procesando KEY_OFFER: " + e.getMessage());
+          System.out.println("Recibido KEY_OFFER de " + msg.from);
+          if (form != null && form.getConversacionesForm() != null) {
+            ConversacionesForm convForm = form.getConversacionesForm();
+            E2ESession e2e = convForm.getE2ESession();
+            if (e2e != null) {
+              String remitente = msg.from;
+              String publicKey = (String) msg.payload.get("publicKey");
+              try {
+                System.out.println("Procesando KEY_OFFER de " + remitente);
+                String nuestraClave = e2e.procesarKeyOffer(remitente, publicKey);
+                
+                System.out.println("Enviando KEY_ANSWER a " + remitente);
+                WireMessage keyAnswer = WireMessage.of("KEY_ANSWER");
+                keyAnswer.from = client.getUsername();
+                keyAnswer.to = remitente;
+                keyAnswer.payload.put("publicKey", nuestraClave);
+                client.enviarMensaje(keyAnswer);
+                
+                // Notificar que se recibió una solicitud de intercambio de claves
+                form.onMensajeRecibido("Sistema", "Recibida solicitud de intercambio de claves de " + remitente, System.currentTimeMillis());
+              } catch (Exception e) {
+                System.out.println("ERROR procesando KEY_OFFER: " + e.getMessage());
+                e.printStackTrace();
+                if (form != null) {
+                  form.onError("Error procesando KEY_OFFER: " + e.getMessage());
+                }
+              }
+            } else {
+              System.out.println("ERROR: e2e es null");
             }
+          } else {
+            System.out.println("ERROR: form o conversacionesForm es null");
           }
           break;
         case "KEY_ANSWER":
           // Recibimos la respuesta de clave, ahora podemos cifrar
-          if (form != null && form.getE2ESession() != null) {
-            String destinatario = msg.from;
-            String publicKey = (String) msg.payload.get("publicKey");
-            try {
-              form.getE2ESession().procesarKeyAnswer(destinatario, publicKey);
-              textPane.setText(textPane.getText() + "\n✓ Intercambio de claves completado con " + destinatario);
-            } catch (Exception e) {
-              textPane.setText(textPane.getText() + "\n✗ Error procesando KEY_ANSWER: " + e.getMessage());
+          System.out.println("Recibido KEY_ANSWER de " + msg.from);
+          if (form != null && form.getConversacionesForm() != null) {
+            ConversacionesForm convForm = form.getConversacionesForm();
+            E2ESession e2e = convForm.getE2ESession();
+            if (e2e != null) {
+              String destinatario = msg.from;
+              String publicKey = (String) msg.payload.get("publicKey");
+              try {
+                System.out.println("Procesando KEY_ANSWER de " + destinatario);
+                e2e.procesarKeyAnswer(destinatario, publicKey);
+                System.out.println("Intercambio de claves completado con " + destinatario);
+                
+                // Notificar que el intercambio está completo
+                form.onMensajeRecibido("Sistema", "✓ Intercambio de claves completado con " + destinatario, System.currentTimeMillis());
+                
+                // Buscar mensajes pendientes para este destinatario y enviarlos
+                convForm.enviarMensajesPendientes(destinatario);
+              } catch (Exception e) {
+                System.out.println("ERROR procesando KEY_ANSWER: " + e.getMessage());
+                e.printStackTrace();
+                if (form != null) {
+                  form.onError("Error procesando KEY_ANSWER: " + e.getMessage());
+                }
+              }
+            } else {
+              System.out.println("ERROR: e2e es null");
             }
+          } else {
+            System.out.println("ERROR: form o conversacionesForm es null");
           }
           break;
         case "DM":
@@ -104,41 +147,140 @@ public class ChatThread extends Thread {
           ack.payload.put("msgUid", (String) msg.payload.get("msgUid"));
           client.enviarMensaje(ack);
           break;
+        case "ADD_CONTACT_OK":
+          System.out.println("Contacto agregado correctamente");
+          // Solicitar la lista actualizada de contactos
+          if (client != null && client.getUsername() != null) {
+            WireMessage listMsg = WireMessage.of("LIST_CONTACTS");
+            listMsg.from = client.getUsername();
+            client.enviarMensaje(listMsg);
+          }
+          break;
+        case "REMOVE_CONTACT_OK":
+          System.out.println("Contacto eliminado correctamente");
+          // Solicitar la lista actualizada de contactos
+          if (client != null && client.getUsername() != null) {
+            WireMessage listMsg = WireMessage.of("LIST_CONTACTS");
+            listMsg.from = client.getUsername();
+            client.enviarMensaje(listMsg);
+          }
+          break;
         case "LIST_CONTACTS_OK":
           String contacts = (String) msg.payload.get("contacts");
           if (form != null && contacts != null) {
-            form.actualizarContactos(contacts);
-          } else if (contacts != null && !contacts.isEmpty()) {
-            textPane.setText(textPane.getText() + "\n\nContactos:\n" + contacts.replace(",", "\n"));
+            System.out.println("Lista de contactos recibida: " + contacts);
+            form.onContactosList(contacts);
           }
           break;
+        case "HISTORY_OK":
+          procesarHistorial(msg);
+          break;
         default:
-          textPane.setText(textPane.getText() + "\n[" + tipo + "] " + msg.payload);
+          System.out.println("Mensaje desconocido recibido: " + tipo);
+          break;
         }
       } catch (Exception e) {
-        textPane.setText(textPane.getText() + "\n✗ Error procesando mensaje: " + e.getMessage());
+        if (form != null) {
+          form.onError("Error procesando mensaje: " + e.getMessage());
+        }
         e.printStackTrace();
       }
     });
   }
 
   private void mostrarMensaje(WireMessage msg) {
-    String hora = timeFormat.format(new Date(msg.ts > 0 ? msg.ts : System.currentTimeMillis()));
+    System.out.println("ChatThread.mostrarMensaje()");
     String remitente = msg.from != null ? msg.from : "Desconocido";
     String ciphertext = (String) msg.payload.get("ciphertext");
+    long timestamp = msg.ts > 0 ? msg.ts : System.currentTimeMillis();
+    
+    System.out.println("Mensaje recibido de: " + remitente);
     
     try {
       String plaintext = "[mensaje cifrado - no se pudo descifrar]";
-      if (form != null && form.getE2ESession() != null && ciphertext != null) {
-        if (form.getE2ESession().tieneClaveCompartida(remitente)) {
-          plaintext = form.getE2ESession().descifrarMensaje(remitente, ciphertext);
+      if (form != null && form.getConversacionesForm() != null) {
+        ConversacionesForm convForm = form.getConversacionesForm();
+        E2ESession e2e = convForm.getE2ESession();
+        if (e2e != null && ciphertext != null) {
+          System.out.println("Intentando descifrar mensaje de " + remitente);
+          if (e2e.tieneClaveCompartida(remitente)) {
+            System.out.println("Descifrando mensaje con clave compartida");
+            plaintext = e2e.descifrarMensaje(remitente, ciphertext);
+            System.out.println("Mensaje descifrado correctamente");
+          } else {
+            System.out.println("No hay clave compartida con " + remitente + ", esperando intercambio");
+            plaintext = "[esperando intercambio de claves...]";
+          }
         } else {
-          plaintext = "[esperando intercambio de claves...]";
+          System.out.println("Error: e2e es null o ciphertext es null");
+        }
+      } else {
+        System.out.println("Error: form es null o conversacionesForm es null");
+      }
+      
+      // Notificar al form para que agregue el mensaje
+      if (form != null) {
+        System.out.println("Agregando mensaje a la interfaz: " + plaintext);
+        form.onMensajeRecibido(remitente, plaintext, timestamp);
+      } else {
+        System.out.println("Error: form es null, no se puede mostrar el mensaje");
+      }
+    } catch (Exception e) {
+      System.out.println("ERROR descifrando mensaje: " + e.getMessage());
+      e.printStackTrace();
+      if (form != null) {
+        form.onMensajeRecibido(remitente, "[error descifrando: " + e.getMessage() + "]", timestamp);
+      }
+    }
+  }
+
+  private void procesarHistorial(WireMessage msg) {
+    try {
+      String historyStr = (String) msg.payload.get("history");
+      String otherUser = (String) msg.payload.get("otherUser");
+      
+      if (historyStr == null || historyStr.isEmpty()) {
+        return;
+      }
+
+      List<ConversacionesForm.MensajeChat> mensajes = new ArrayList<>();
+      String[] parts = historyStr.split("\\|");
+      
+      for (String part : parts) {
+        if (part.isEmpty()) continue;
+        String[] fields = part.split(";");
+        if (fields.length >= 4) {
+          String msgUid = fields[0];
+          String senderUsername = fields[1];
+          String ciphertext = fields[2];
+          long timestamp = Long.parseLong(fields[3]);
+          
+          // Descifrar mensaje
+          String plaintext = "[no se pudo descifrar]";
+          if (form != null && form.getConversacionesForm() != null) {
+            ConversacionesForm convForm = form.getConversacionesForm();
+            E2ESession e2e = convForm.getE2ESession();
+            if (e2e != null && e2e.tieneClaveCompartida(senderUsername)) {
+              try {
+                plaintext = e2e.descifrarMensaje(senderUsername, ciphertext);
+              } catch (Exception e) {
+                plaintext = "[error descifrando]";
+              }
+            }
+          }
+          
+          mensajes.add(new ConversacionesForm.MensajeChat(senderUsername, plaintext, timestamp));
         }
       }
-      textPane.setText(textPane.getText() + "\n" + hora + " " + remitente + ": " + plaintext);
+      
+      if (form != null) {
+        form.onHistorialRecibido(otherUser, mensajes);
+      }
     } catch (Exception e) {
-      textPane.setText(textPane.getText() + "\n" + hora + " " + remitente + ": [error descifrando: " + e.getMessage() + "]");
+      if (form != null) {
+        form.onError("Error procesando historial: " + e.getMessage());
+      }
+      e.printStackTrace();
     }
   }
 }
